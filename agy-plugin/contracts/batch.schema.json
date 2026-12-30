@@ -1,0 +1,148 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GalTransl batch protocol v1",
+  "description": "Validate each tool direction against its own $defs entry. The root accepts any one wire message.",
+  "oneOf": [
+    {"$ref": "#/$defs/nextInput"},
+    {"$ref": "#/$defs/nextOutput"},
+    {"$ref": "#/$defs/submitInput"},
+    {"$ref": "#/$defs/submitOutput"}
+  ],
+  "$defs": {
+    "job": {"type": "string", "pattern": "^[a-f0-9]{12}$"},
+    "batch": {"type": "string", "pattern": "^[a-f0-9]{32}$"},
+    "id": {"type": "string", "pattern": "^s[1-9][0-9]*$"},
+    "text": {"type": "string", "minLength": 1, "pattern": "\\S"},
+    "encoded": {"type": "string", "minLength": 1, "pattern": "^(?![\\s\\S]*[\\u0000-\\u001F\\u007F-\\u009F\\u2028\\u2029])(?=[\\s\\S]*\\S)"},
+    "speaker": {
+      "oneOf": [
+        {"type": "string"},
+        {"type": "array", "items": {"type": "string"}}
+      ]
+    },
+    "nextInput": {
+      "type": "object", "additionalProperties": false,
+      "required": ["job_id"],
+      "properties": {"job_id": {"$ref": "#/$defs/job"}}
+    },
+    "nextOutput": {
+      "type": "object",
+      "oneOf": [
+        {"$ref": "#/$defs/ready"},
+        {
+          "type": "object", "additionalProperties": false,
+          "required": ["job_id", "state", "retry_after_ms"],
+          "properties": {
+            "job_id": {"$ref": "#/$defs/job"},
+            "state": {"enum": ["preparing", "saving", "finalizing"]},
+            "retry_after_ms": {"type": "integer", "minimum": 250, "maximum": 30000}
+          }
+        },
+        {
+          "type": "object", "additionalProperties": false,
+          "required": ["job_id", "state", "message"],
+          "properties": {
+            "job_id": {"$ref": "#/$defs/job"},
+            "state": {"enum": ["completed", "cancelled", "failed", "expired", "busy", "unavailable"]},
+            "message": {"$ref": "#/$defs/text"}
+          }
+        }
+      ]
+    },
+    "ready": {
+      "type": "object", "additionalProperties": false,
+      "required": ["job_id", "batch_id", "state", "file", "language", "guideline", "glossary", "context", "items", "corrections_left"],
+      "properties": {
+        "job_id": {"$ref": "#/$defs/job"},
+        "batch_id": {"$ref": "#/$defs/batch"},
+        "state": {"const": "ready"},
+        "file": {"$ref": "#/$defs/text"},
+        "language": {"$ref": "#/$defs/text"},
+        "guideline": {"type": "string"},
+        "glossary": {"type": "string"},
+        "context": {
+          "type": "array",
+          "items": {
+            "type": "object", "additionalProperties": false,
+            "required": ["readonly", "speaker", "src", "dst"],
+            "properties": {
+              "readonly": {"const": true},
+              "speaker": {"$ref": "#/$defs/speaker"},
+              "src": {"type": "string"},
+              "dst": {"type": "string"}
+            }
+          }
+        },
+        "items": {
+          "type": "array", "minItems": 1,
+          "items": {
+            "type": "object", "additionalProperties": false,
+            "required": ["id", "speaker", "src", "protected"],
+            "properties": {
+              "id": {"$ref": "#/$defs/id"},
+              "speaker": {"$ref": "#/$defs/speaker"},
+              "src": {"$ref": "#/$defs/encoded"},
+              "protected": {"type": "array", "items": {"$ref": "#/$defs/text"}}
+            }
+          }
+        },
+        "corrections_left": {"type": "integer", "minimum": 0, "maximum": 2}
+      }
+    },
+    "submitInput": {
+      "type": "object", "additionalProperties": false,
+      "required": ["job_id", "batch_id", "translations"],
+      "properties": {
+        "job_id": {"$ref": "#/$defs/job"},
+        "batch_id": {"$ref": "#/$defs/batch"},
+        "translations": {
+          "type": "array", "minItems": 1,
+          "items": {
+            "type": "object", "additionalProperties": false,
+            "required": ["id", "dst"],
+            "properties": {"id": {"$ref": "#/$defs/id"}, "dst": {"$ref": "#/$defs/encoded"}}
+          }
+        }
+      }
+    },
+    "submitOutput": {
+      "type": "object",
+      "oneOf": [
+        {
+          "type": "object", "additionalProperties": false,
+          "required": ["job_id", "batch_id", "state", "saved", "replayed"],
+          "properties": {
+            "job_id": {"$ref": "#/$defs/job"},
+            "batch_id": {"$ref": "#/$defs/batch"},
+            "state": {"const": "saved"},
+            "saved": {"type": "integer", "minimum": 1},
+            "replayed": {"type": "boolean"}
+          }
+        },
+        {
+          "type": "object", "additionalProperties": false,
+          "required": ["job_id", "batch_id", "state", "saved", "corrections_left", "errors"],
+          "properties": {
+            "job_id": {"$ref": "#/$defs/job"},
+            "batch_id": {"$ref": "#/$defs/batch"},
+            "state": {"const": "rejected"},
+            "saved": {"const": 0},
+            "corrections_left": {"type": "integer", "minimum": 0, "maximum": 2},
+            "errors": {
+              "type": "array", "minItems": 1,
+              "items": {
+                "type": "object", "additionalProperties": false,
+                "required": ["id", "code", "message"],
+                "properties": {
+                  "id": {"oneOf": [{"$ref": "#/$defs/id"}, {"type": "null"}]},
+                  "code": {"enum": ["MISSING_ID", "DUPLICATE_ID", "UNKNOWN_ID", "TOKEN_MISMATCH", "INVALID_TEXT", "STALE_BATCH", "CONFLICT", "STOPPED", "SAVE_FAILED", "UNAVAILABLE"]},
+                  "message": {"$ref": "#/$defs/text"}
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}

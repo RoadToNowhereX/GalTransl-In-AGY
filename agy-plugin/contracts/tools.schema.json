@@ -1,0 +1,170 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GalTransl MCP control tools v1",
+  "description": "Validate using $defs/<tool>.input or $defs/<tool>.output, not the root. Batch tools use batch.schema.json.",
+  "$defs": {
+    "job": {"type": "string", "pattern": "^[a-f0-9]{12}$", "maxLength": 12},
+    "uuid": {"type": "string", "pattern": "^[a-f0-9]{32}$", "maxLength": 32},
+    "project": {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,128}$", "maxLength": 128},
+    "text": {"type": "string", "pattern": "\\S", "maxLength": 2048},
+    "file": {"type": "string", "minLength": 1, "maxLength": 1024, "pattern": "^(?!/)(?!\\.\\.?(?:/|$))(?!.*?/\\.\\.?(?:/|$))[^\\\\:\\u0000-\\u001f]+$"},
+    "template": {"enum": ["auto-translate", "ForGal-json", "ForGal-tool", "ForGal-markdown", "ForNovel", "ForNovel-tool", "galtransl-v3", "sakura-v1.0"]},
+    "count": {"type": "integer", "minimum": 0},
+    "limit": {"type": "integer", "minimum": 1, "maximum": 100},
+    "mode": {"enum": ["antigravity", "api"]},
+    "status": {"enum": ["pending", "running", "completed", "failed", "cancelled"]},
+    "tab": {"enum": ["translate", "cache", "config", "dictionary", "names"]},
+    "scope": {
+      "oneOf": [
+        {"type": "object", "additionalProperties": false, "required": ["all"], "properties": {"all": {"const": true}}},
+        {
+          "type": "object", "additionalProperties": false, "required": ["files"],
+          "properties": {
+            "files": {"type": "array", "minItems": 1, "maxItems": 200, "uniqueItems": true, "items": {"$ref": "#/$defs/file"}},
+            "sentence_range": {"type": "string", "pattern": "^[0-9]+-[0-9]+$"}
+          }
+        }
+      ]
+    },
+    "binding": {
+      "type": "object", "additionalProperties": false, "required": ["source"],
+      "properties": {
+        "source": {"enum": ["project", "default", "profile"]},
+        "profile_id": {"$ref": "#/$defs/uuid"}, "revision": {"$ref": "#/$defs/count"}
+      },
+      "if": {"properties": {"source": {"const": "profile"}}},
+      "then": {"required": ["profile_id", "revision"]},
+      "else": {"not": {"anyOf": [{"required": ["profile_id"]}, {"required": ["revision"]}]}}
+    },
+    "failure": {
+      "type": "object", "additionalProperties": false, "required": ["ok", "code", "message", "retryable"],
+      "properties": {
+        "ok": {"const": false},
+        "code": {"enum": [
+          "INVALID_ARGUMENT", "ACCESS_DENIED", "NOT_FOUND", "OFFER_EXPIRED", "OFFER_CANCELLED",
+          "PROJECT_BUSY", "REVISION_CONFLICT", "IDEMPOTENCY_CONFLICT", "MODE_MISMATCH", "NOT_OWNER",
+          "PROFILE_NOT_FOUND", "PROFILE_STALE", "PROFILE_REQUIRED", "CREDENTIAL_REQUIRED",
+          "JOB_EXPIRED", "RESULT_NOT_READY", "UNAVAILABLE", "INTERNAL"
+        ]},
+        "message": {"$ref": "#/$defs/text"}, "retryable": {"type": "boolean"}
+      }
+    },
+    "open_galtransl.input": {
+      "type": "object", "additionalProperties": false,
+      "properties": {"project_id": {"$ref": "#/$defs/project"}, "tab": {"$ref": "#/$defs/tab"}, "job_id": {"$ref": "#/$defs/job"}},
+      "dependentRequired": {"tab": ["project_id"]}
+    },
+    "open_galtransl.output": {
+      "type": "object", "oneOf": [{"$ref": "#/$defs/failure"}, {
+        "type": "object", "additionalProperties": false, "required": ["ok", "display", "message"],
+        "properties": {
+          "ok": {"const": true}, "display": {"enum": ["ui", "text"]}, "message": {"$ref": "#/$defs/text"},
+          "project_id": {"$ref": "#/$defs/project"}, "tab": {"$ref": "#/$defs/tab"}, "job_id": {"$ref": "#/$defs/job"}
+        }
+      }]
+    },
+    "inspect_project.input": {
+      "type": "object", "additionalProperties": false, "required": ["project_id"],
+      "properties": {"project_id": {"$ref": "#/$defs/project"}, "offset": {"$ref": "#/$defs/count"}, "limit": {"$ref": "#/$defs/limit"}}
+    },
+    "inspect_project.output": {
+      "type": "object", "oneOf": [{"$ref": "#/$defs/failure"}, {
+        "type": "object", "additionalProperties": false,
+        "required": ["ok", "project_id", "config_file_name", "config_revision", "bindings_revision", "prompt_revision", "files", "profiles", "next_offset", "translated", "total"],
+        "properties": {
+          "ok": {"const": true}, "project_id": {"$ref": "#/$defs/project"}, "config_file_name": {"$ref": "#/$defs/file"},
+          "config_revision": {"$ref": "#/$defs/text"}, "bindings_revision": {"$ref": "#/$defs/count"}, "prompt_revision": {"$ref": "#/$defs/count"},
+          "files": {"type": "array", "maxItems": 100, "items": {"$ref": "#/$defs/file"}},
+          "profiles": {"type": "array", "items": {
+            "type": "object", "additionalProperties": false, "required": ["profile_id", "revision", "name", "protocol", "models", "available"],
+            "properties": {
+              "profile_id": {"$ref": "#/$defs/uuid"}, "revision": {"$ref": "#/$defs/count"}, "name": {"$ref": "#/$defs/text"},
+              "protocol": {"$ref": "#/$defs/text"}, "models": {"type": "array", "items": {"$ref": "#/$defs/text"}}, "available": {"type": "boolean"}
+            }
+          }},
+          "next_offset": {"type": ["integer", "null"], "minimum": 0}, "translated": {"$ref": "#/$defs/count"}, "total": {"$ref": "#/$defs/count"}
+        }
+      }]
+    },
+    "start_translation.input": {
+      "type": "object",
+      "oneOf": [
+        {"type": "object", "additionalProperties": false, "required": ["request_id"], "properties": {"request_id": {"$ref": "#/$defs/uuid"}}},
+        {
+          "type": "object", "additionalProperties": false,
+          "required": ["operation_id", "project_id", "config_file_name", "config_revision", "mode", "translator", "scope"],
+          "properties": {
+            "operation_id": {"$ref": "#/$defs/uuid"}, "project_id": {"$ref": "#/$defs/project"},
+            "config_file_name": {"$ref": "#/$defs/file"}, "config_revision": {"$ref": "#/$defs/text"},
+            "mode": {"$ref": "#/$defs/mode"}, "translator": {"$ref": "#/$defs/template"}, "scope": {"$ref": "#/$defs/scope"},
+            "binding": {"$ref": "#/$defs/binding"}, "bindings_revision": {"$ref": "#/$defs/count"}, "prompt_revision": {"$ref": "#/$defs/count"}
+          },
+          "if": {"properties": {"mode": {"const": "api"}}},
+          "then": {"required": ["binding", "bindings_revision", "prompt_revision"]},
+          "else": {"not": {"anyOf": [{"required": ["binding"]}, {"required": ["bindings_revision"]}, {"required": ["prompt_revision"]}]}}
+        }
+      ]
+    },
+    "start_translation.output": {
+      "type": "object", "oneOf": [{"$ref": "#/$defs/failure"}, {
+        "type": "object", "additionalProperties": false,
+        "required": ["ok", "job_id", "mode", "translator", "scope", "status", "replayed"],
+        "properties": {
+          "ok": {"const": true}, "job_id": {"$ref": "#/$defs/job"}, "mode": {"$ref": "#/$defs/mode"},
+          "translator": {"$ref": "#/$defs/template"}, "scope": {"$ref": "#/$defs/scope"},
+          "status": {"$ref": "#/$defs/status"}, "replayed": {"type": "boolean"}
+        }
+      }]
+    },
+    "translation_status.input": {
+      "type": "object", "additionalProperties": false, "required": ["job_id"],
+      "properties": {"job_id": {"$ref": "#/$defs/job"}, "release": {"type": "boolean"}, "operation_id": {"$ref": "#/$defs/uuid"}},
+      "if": {"required": ["release"], "properties": {"release": {"const": true}}},
+      "then": {"required": ["operation_id"]}, "else": {"not": {"required": ["operation_id"]}}
+    },
+    "translation_status.output": {
+      "type": "object", "oneOf": [{"$ref": "#/$defs/failure"}, {
+        "type": "object", "additionalProperties": false,
+        "required": ["ok", "job_id", "mode", "status", "stage", "hits", "saved", "pending", "failed", "last_batch_id", "next", "released"],
+        "properties": {
+          "ok": {"const": true}, "job_id": {"$ref": "#/$defs/job"}, "mode": {"$ref": "#/$defs/mode"},
+          "status": {"$ref": "#/$defs/status"}, "stage": {"$ref": "#/$defs/text"},
+          "hits": {"$ref": "#/$defs/count"}, "saved": {"$ref": "#/$defs/count"}, "pending": {"$ref": "#/$defs/count"}, "failed": {"$ref": "#/$defs/count"},
+          "last_batch_id": {"oneOf": [{"$ref": "#/$defs/uuid"}, {"type": "null"}]},
+          "next": {"enum": ["claim", "wait", "inspect", "stop"]}, "released": {"type": "boolean"}
+        }
+      }]
+    },
+    "stop_translation.input": {
+      "type": "object", "additionalProperties": false, "required": ["job_id", "operation_id"],
+      "properties": {"job_id": {"$ref": "#/$defs/job"}, "operation_id": {"$ref": "#/$defs/uuid"}}
+    },
+    "stop_translation.output": {
+      "type": "object", "oneOf": [{"$ref": "#/$defs/failure"}, {
+        "type": "object", "additionalProperties": false, "required": ["ok", "job_id", "status", "stop_requested", "replayed"],
+        "properties": {
+          "ok": {"const": true}, "job_id": {"$ref": "#/$defs/job"}, "status": {"$ref": "#/$defs/status"},
+          "stop_requested": {"type": "boolean"}, "replayed": {"type": "boolean"}
+        }
+      }]
+    },
+    "inspect_result.input": {
+      "type": "object", "additionalProperties": false, "required": ["job_id"],
+      "properties": {"job_id": {"$ref": "#/$defs/job"}, "file": {"$ref": "#/$defs/file"}, "offset": {"$ref": "#/$defs/count"}, "limit": {"$ref": "#/$defs/limit"}}
+    },
+    "inspect_result.output": {
+      "type": "object", "oneOf": [{"$ref": "#/$defs/failure"}, {
+        "type": "object", "additionalProperties": false, "required": ["ok", "job_id", "outputs", "problem_count", "samples", "next_offset"],
+        "properties": {
+          "ok": {"const": true}, "job_id": {"$ref": "#/$defs/job"}, "problem_count": {"$ref": "#/$defs/count"},
+          "outputs": {"type": "array", "maxItems": 100, "items": {"$ref": "#/$defs/file"}},
+          "samples": {"type": "array", "maxItems": 100, "items": {
+            "type": "object", "additionalProperties": false, "required": ["file", "index", "dst", "problem"],
+            "properties": {"file": {"$ref": "#/$defs/file"}, "index": {"type": "integer"}, "dst": {"type": "string"}, "problem": {"type": "string"}}
+          }},
+          "next_offset": {"type": ["integer", "null"], "minimum": 0}
+        }
+      }]
+    }
+  }
+}
